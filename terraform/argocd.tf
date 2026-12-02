@@ -1,4 +1,4 @@
-# Deploy Argo CD automatically after RKE2 cluster bootstrap
+# Deploy Argo CD once automatically after RKE2 cluster bootstrap
 resource "null_resource" "argocd_setup" {
   depends_on = [
     null_resource.bastion_ansible_bootstrap,
@@ -6,8 +6,7 @@ resource "null_resource" "argocd_setup" {
   ]
 
   triggers = {
-    bootstrap_id         = null_resource.bastion_ansible_bootstrap.id
-    argocd_playbook_hash = filesha256("${path.module}/../ansible/argocd.yml")
+    bootstrap_id = null_resource.bastion_ansible_bootstrap.id
   }
 
   connection {
