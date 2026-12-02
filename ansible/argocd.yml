@@ -1,0 +1,137 @@
+---
+- name: Deploy Argo CD (Full GitOps Platform)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    KUBECONFIG: /home/ubuntu/.kube/config
+
+  tasks:
+    - name: Install Helm on Bastion if missing
+      become: true
+      ansible.builtin.shell: |
+        curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+      args:
+        creates: /usr/local/bin/helm
+
+    - name: Ensure argocd namespace exists with baseline Pod Security
+      ansible.builtin.shell: |
+        kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
+        kubectl label namespace argocd pod-security.kubernetes.io/enforce=baseline --overwrite
+
+    - name: Write Argo CD Helm values (Full features + Gateway API /argocd)
+      ansible.builtin.copy:
+        dest: /tmp/argocd-values.yaml
+        mode: "0644"
+        content: |
+          fullnameOverride: argocd
+          configs:
+            params:
+              server.insecure: true
+              server.basehref: /argocd
+              server.rootpath: /argocd
+          controller:
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+              limits:
+                cpu: 500m
+                memory: 512Mi
+          server:
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                cpu: 250m
+                memory: 256Mi
+          repoServer:
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                cpu: 250m
+                memory: 256Mi
+          applicationSet:
+            enabled: true
+            resources:
+              requests:
+                cpu: 25m
+                memory: 32Mi
+              limits:
+                cpu: 150m
+                memory: 128Mi
+          notifications:
+            enabled: true
+            resources:
+              requests:
+                cpu: 25m
+                memory: 32Mi
+              limits:
+                cpu: 150m
+                memory: 128Mi
+          dex:
+            enabled: true
+            resources:
+              requests:
+                cpu: 25m
+                memory: 32Mi
+              limits:
+                cpu: 150m
+                memory: 128Mi
+          redis:
+            resources:
+              requests:
+                cpu: 25m
+                memory: 32Mi
+              limits:
+                cpu: 150m
+                memory: 128Mi
+
+    - name: Add Argo Helm repository and install/upgrade Argo CD
+      ansible.builtin.shell: |
+        helm repo add argo https://argoproj.github.io/argo-helm --force-update
+        helm repo update argo
+        helm upgrade --install argocd argo/argo-cd \
+          --namespace argocd \
+          --values /tmp/argocd-values.yaml \
+          --wait \
+          --timeout 5m
+
+    - name: Expose Argo CD via Kubernetes Gateway API (/argocd)
+      ansible.builtin.shell: |
+        cat << 'ROUTE' | kubectl apply -f -
+        apiVersion: gateway.networking.k8s.io/v1
+        kind: HTTPRoute
+        metadata:
+          name: argocd-route
+          namespace: argocd
+        spec:
+          parentRefs:
+            - name: depi-gateway
+              namespace: kube-system
+          rules:
+            - matches:
+                - path:
+                    type: PathPrefix
+                    value: /argocd
+              backendRefs:
+                - name: argocd-server
+                  port: 80
+        ROUTE
+
+    - name: Retrieve initial Argo CD admin password
+      ansible.builtin.shell: |
+        kubectl -n argocd get secret argocd-initial-admin-secret \
+          -o jsonpath="{.data.password}" | base64 -d
+      register: argocd_password
+      changed_when: false
+
+    - name: Print Argo CD access details
+      ansible.builtin.debug:
+        msg:
+          - "Argo CD UI: http://{{ alb_dns | default('depi-nexus-alb-161483555.us-east-1.elb.amazonaws.com') }}/argocd"
+          - "Username: admin"
+          - "Initial Password: {{ argocd_password.stdout }}"

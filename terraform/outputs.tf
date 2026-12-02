@@ -27,3 +27,7 @@ output "k8s_workers_private_ips" {
   description = "Private IPs of the Kubernetes Worker Nodes"
   value       = aws_instance.k8s_workers[*].private_ip
 }
+output "argocd_url" {
+  description = "Public URL of the Argo CD UI exposed via Gateway API"
+  value       = "http://${aws_lb.app_alb.dns_name}/argocd"
+}
