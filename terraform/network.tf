@@ -29,16 +29,16 @@ resource "aws_subnet" "private" {
   tags              = { Name = "${var.project_name}-Private-K8s-Subnet-${var.azs[count.index]}" }
 }
 
-# Preserve existing NAT resources in state without recreating them
-moved {
-  from = aws_eip.nat_eip
-  to   = aws_eip.nat_eip[0]
-}
+## Preserve existing NAT resources in state without recreating them
+#moved {
+# from = aws_eip.nat_eip
+#  to   = aws_eip.nat_eip[0]
+#}
 
-moved {
-  from = aws_nat_gateway.nat
-  to   = aws_nat_gateway.nat[0]
-}
+#moved {
+#  from = aws_nat_gateway.nat
+# to   = aws_nat_gateway.nat[0]
+#}
 
 # 3. Single Toggleable NAT Gateway in AZ-A (Cost Optimization)
 resource "aws_eip" "nat_eip" {

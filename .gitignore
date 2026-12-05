@@ -11,3 +11,19 @@ node_modules/
 .env
 *.zip
 *.bak
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+
+# Secrets & Generated Files
+*.pem
+*.key
+.env
+terraform/inventory.ini
+
+# Node
+node_modules/
