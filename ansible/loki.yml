@@ -1,0 +1,134 @@
+---
+- name: Deploy Loki + Promtail (Centralized Logging) & Wire into Grafana
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    KUBECONFIG: /home/ubuntu/.kube/config
+
+  tasks:
+    - name: Write Loki Helm values (Lightweight SingleBinary for t3.medium)
+      ansible.builtin.copy:
+        dest: /tmp/loki-values.yaml
+        mode: "0644"
+        content: |
+          deploymentMode: SingleBinary
+          loki:
+            auth_enabled: false
+            commonConfig:
+              replication_factor: 1
+            storage:
+              type: filesystem
+            schemaConfig:
+              configs:
+                - from: "2024-04-01"
+                  store: tsdb
+                  object_store: filesystem
+                  schema: v13
+                  index:
+                    prefix: loki_index_
+                    period: 24h
+          singleBinary:
+            replicas: 1
+            persistence:
+              enabled: true
+              storageClass: local-path
+              size: 3Gi
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                cpu: 250m
+                memory: 384Mi
+          # Disable distributed components & heavy default memcached caches
+          backend:
+            replicas: 0
+          read:
+            replicas: 0
+          write:
+            replicas: 0
+          chunksCache:
+            enabled: false
+          resultsCache:
+            enabled: false
+          gateway:
+            enabled: false
+          minio:
+            enabled: false
+          lokiCanary:
+            enabled: false
+          test:
+            enabled: false
+          monitoring:
+            dashboards:
+              enabled: false
+            rules:
+              enabled: false
+            serviceMonitor:
+              enabled: false
+
+    - name: Write Promtail Helm values (Log Shipper DaemonSet)
+      ansible.builtin.copy:
+        dest: /tmp/promtail-values.yaml
+        mode: "0644"
+        content: |
+          config:
+            clients:
+              - url: http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 96Mi
+
+    - name: Add Grafana Helm repo and install/upgrade Loki & Promtail
+      ansible.builtin.shell: |
+        helm repo add grafana https://grafana.github.io/helm-charts --force-update
+        helm repo update grafana
+        helm upgrade --install loki grafana/loki \
+          --namespace monitoring \
+          --values /tmp/loki-values.yaml \
+          --wait \
+          --timeout 6m
+        helm upgrade --install promtail grafana/promtail \
+          --namespace monitoring \
+          --values /tmp/promtail-values.yaml \
+          --wait \
+          --timeout 5m
+
+    - name: Auto-provision Loki as a Grafana Data Source
+      ansible.builtin.shell: |
+        cat << 'DS' | kubectl apply -f -
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: loki-grafana-datasource
+          namespace: monitoring
+          labels:
+            grafana_datasource: "1"
+        data:
+          loki-datasource.yaml: |
+            apiVersion: 1
+            datasources:
+              - name: Loki
+                type: loki
+                access: proxy
+                url: http://loki.monitoring.svc.cluster.local:3100
+                isDefault: false
+                editable: true
+        DS
+
+    - name: Show monitoring pods & cluster resource usage
+      ansible.builtin.shell: |
+        kubectl get pods -n monitoring
+        echo "---"
+        kubectl top nodes
+      register: status_out
+      changed_when: false
+
+    - name: Print status
+      ansible.builtin.debug:
+        var: status_out.stdout_lines

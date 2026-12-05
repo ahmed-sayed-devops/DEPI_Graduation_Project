@@ -1,0 +1,224 @@
+---
+- name: Deploy Observability Stack (Prometheus + Grafana + Alertmanager)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    KUBECONFIG: /home/ubuntu/.kube/config
+
+  vars:
+    alb_dns: "depi-nexus-alb-161483555.us-east-1.elb.amazonaws.com"
+
+  tasks:
+    - name: Ensure monitoring namespace exists
+      ansible.builtin.shell: |
+        kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+        kubectl label namespace monitoring project=depi-nexus tier=observability --overwrite
+
+    - name: Write kube-prometheus-stack Helm values (Tuned for t3.medium + Gateway API)
+      ansible.builtin.copy:
+        dest: /tmp/monitoring-values.yaml
+        mode: "0644"
+        content: |
+          fullnameOverride: monitoring
+
+          # Disable control-plane targets not exposed by default on RKE2 (prevents false TargetDown alerts)
+          kubeControllerManager:
+            enabled: false
+          kubeEtcd:
+            enabled: false
+          kubeScheduler:
+            enabled: false
+          kubeProxy:
+            enabled: false
+
+          prometheusOperator:
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                cpu: 200m
+                memory: 256Mi
+
+          prometheus:
+            prometheusSpec:
+              routePrefix: /prometheus
+              externalUrl: "http://{{ alb_dns }}/prometheus"
+              retention: 3d
+              retentionSize: "4GB"
+              serviceMonitorSelectorNilUsesHelmValues: false
+              podMonitorSelectorNilUsesHelmValues: false
+              ruleSelectorNilUsesHelmValues: false
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: 500m
+                  memory: 768Mi
+              storageSpec:
+                volumeClaimTemplate:
+                  spec:
+                    storageClassName: local-path
+                    accessModes: ["ReadWriteOnce"]
+                    resources:
+                      requests:
+                        storage: 5Gi
+
+          alertmanager:
+            alertmanagerSpec:
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  cpu: 100m
+                  memory: 128Mi
+
+          grafana:
+            fullnameOverride: monitoring-grafana
+            defaultDashboardsEnabled: true
+            defaultDashboardsTimezone: Africa/Cairo
+            adminUser: admin
+            persistence:
+              enabled: true
+              storageClassName: local-path
+              size: 2Gi
+            grafana.ini:
+              server:
+                domain: "{{ alb_dns }}"
+                root_url: "http://%(domain)s/grafana/"
+                serve_from_sub_path: true
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                cpu: 300m
+                memory: 384Mi
+
+          prometheus-node-exporter:
+            resources:
+              requests:
+                cpu: 20m
+                memory: 32Mi
+              limits:
+                cpu: 100m
+                memory: 64Mi
+
+          kube-state-metrics:
+            resources:
+              requests:
+                cpu: 20m
+                memory: 32Mi
+              limits:
+                cpu: 100m
+                memory: 128Mi
+
+    - name: Add prometheus-community Helm repo and install/upgrade stack
+      ansible.builtin.shell: |
+        helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
+        helm repo update prometheus-community
+        helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+          --namespace monitoring \
+          --values /tmp/monitoring-values.yaml \
+          --wait \
+          --timeout 8m
+
+    - name: Apply FireGrill custom alerting rules (PrometheusRule)
+      ansible.builtin.shell: |
+        cat << 'RULE' | kubectl apply -f -
+        apiVersion: monitoring.coreos.com/v1
+        kind: PrometheusRule
+        metadata:
+          name: firegrill-alerts
+          namespace: monitoring
+          labels:
+            release: monitoring
+        spec:
+          groups:
+            - name: firegrill.rules
+              rules:
+                - alert: FireGrillBackendDown
+                  expr: kube_deployment_status_replicas_available{namespace="app", deployment="backend"} == 0
+                  for: 1m
+                  labels:
+                    severity: critical
+                  annotations:
+                    summary: "FireGrill Backend has 0 available replicas"
+                    description: "All FireGrill backend pods in namespace app are unavailable for more than 1 minute."
+
+                - alert: FireGrillMongoDBDown
+                  expr: kube_statefulset_status_replicas_ready{namespace="database", statefulset="mongodb"} == 0
+                  for: 1m
+                  labels:
+                    severity: critical
+                  annotations:
+                    summary: "FireGrill MongoDB StatefulSet is down"
+                    description: "MongoDB in namespace database has 0 ready replicas for more than 1 minute."
+
+                - alert: FireGrillPodCrashLooping
+                  expr: increase(kube_pod_container_status_restarts_total{namespace=~"app|database"}[10m]) > 3
+                  for: 2m
+                  labels:
+                    severity: warning
+                  annotations:
+                    summary: "Pod {% raw %}{{ $labels.pod }}{% endraw %} is crash-looping"
+                    description: "Pod {% raw %}{{ $labels.pod }}{% endraw %} in namespace {% raw %}{{ $labels.namespace }}{% endraw %} restarted more than 3 times in 10 minutes."
+        RULE
+
+    - name: Expose Grafana (/grafana) and Prometheus (/prometheus) via Gateway API
+      ansible.builtin.shell: |
+        cat << 'ROUTES' | kubectl apply -f -
+        apiVersion: gateway.networking.k8s.io/v1
+        kind: HTTPRoute
+        metadata:
+          name: grafana-route
+          namespace: monitoring
+        spec:
+          parentRefs:
+            - name: depi-gateway
+              namespace: kube-system
+          rules:
+            - matches:
+                - path:
+                    type: PathPrefix
+                    value: /grafana
+              backendRefs:
+                - name: monitoring-grafana
+                  port: 80
+        ---
+        apiVersion: gateway.networking.k8s.io/v1
+        kind: HTTPRoute
+        metadata:
+          name: prometheus-route
+          namespace: monitoring
+        spec:
+          parentRefs:
+            - name: depi-gateway
+              namespace: kube-system
+          rules:
+            - matches:
+                - path:
+                    type: PathPrefix
+                    value: /prometheus
+              backendRefs:
+                - name: monitoring-prometheus
+                  port: 9090
+        ROUTES
+
+    - name: Retrieve Grafana admin password
+      ansible.builtin.shell: |
+        kubectl -n monitoring get secret monitoring-grafana \
+          -o jsonpath="{.data.admin-password}" | base64 -d
+      register: grafana_password
+      changed_when: false
+
+    - name: Print Observability access details
+      ansible.builtin.debug:
+        msg:
+          - "Grafana UI:    http://{{ alb_dns }}/grafana"
+          - "Prometheus UI: http://{{ alb_dns }}/prometheus"
+          - "Grafana User:  admin"
+          - "Grafana Pass:  {{ grafana_password.stdout }}"
