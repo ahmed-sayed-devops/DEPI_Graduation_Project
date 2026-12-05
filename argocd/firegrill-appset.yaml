@@ -1,0 +1,56 @@
+
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: firegrill
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+
+  generators:
+    - list:
+        elements:
+          - tier: frontend
+            path: k8s/frontend
+            namespace: app
+          - tier: backend
+            path: k8s/backend
+            namespace: app
+          - tier: database
+            path: k8s/database
+            namespace: database
+
+  template:
+    metadata:
+      name: 'firegrill-{{.tier}}'
+      namespace: argocd
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/ahmed-sayed-devops/DEPI_Graduation_Project.git
+        targetRevision: gitops
+        path: '{{.path}}'
+        directory:
+          recurse: true
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{.namespace}}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+
+  templatePatch: |
+    {{- if eq .tier "backend" }}
+    spec:
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas
+      syncPolicy:
+        syncOptions:
+          - RespectIgnoreDifferences=true
+    {{- end }}
