@@ -68,6 +68,13 @@
 
           alertmanager:
             alertmanagerSpec:
+              routePrefix: /alertmanager
+              externalUrl: "http://{{ alb_dns }}/alertmanager"
+              alertmanagerConfigSelectorNilUsesHelmValues: false
+              alertmanagerConfigSelector: {}
+              alertmanagerConfigNamespaceSelector: {}
+              alertmanagerConfigMatcherStrategy:
+                type: None
               resources:
                 requests:
                   cpu: 25m

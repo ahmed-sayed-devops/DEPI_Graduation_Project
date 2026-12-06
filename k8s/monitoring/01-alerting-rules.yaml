@@ -1,0 +1,84 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: firegrill-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: firegrill.application.rules
+      rules:
+        - alert: FireGrillFrontendDown
+          expr: kube_deployment_status_replicas_available{namespace="app", deployment="frontend"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "FireGrill Frontend has 0 available replicas"
+            description: "All FireGrill frontend pods in namespace app are unavailable for more than 1 minute."
+
+        - alert: FireGrillBackendDown
+          expr: kube_deployment_status_replicas_available{namespace="app", deployment="backend"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "FireGrill Backend has 0 available replicas"
+            description: "All FireGrill backend pods in namespace app are unavailable for more than 1 minute."
+
+        - alert: FireGrillMongoDBDown
+          expr: kube_statefulset_status_replicas_ready{namespace="database", statefulset="mongodb"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "FireGrill MongoDB StatefulSet is down"
+            description: "MongoDB in namespace database has 0 ready replicas for more than 1 minute."
+
+        - alert: FireGrillPodCrashLooping
+          expr: increase(kube_pod_container_status_restarts_total{namespace=~"app|database"}[10m]) > 2
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod {{ $labels.pod }} is crash-looping"
+            description: "Pod {{ $labels.pod }} in namespace {{ $labels.namespace }} restarted more than 2 times in 10 minutes."
+
+        - alert: FireGrillBackendHPAMaxedOut
+          expr: kube_horizontalpodautoscaler_status_current_replicas{namespace="app", horizontalpodautoscaler="backend-hpa"} >= kube_horizontalpodautoscaler_spec_max_replicas{namespace="app", horizontalpodautoscaler="backend-hpa"}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "FireGrill Backend HPA reached max replicas (4)"
+            description: "backend-hpa in namespace app has been running at maximum capacity for over 5 minutes."
+
+    - name: firegrill.infrastructure.rules
+      rules:
+        - alert: NodeHighCPUUsage
+          expr: (100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)) > 85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High CPU usage on node {{ $labels.instance }}"
+            description: "Node CPU usage has exceeded 85% for more than 5 minutes."
+
+        - alert: NodeHighMemoryUsage
+          expr: ((1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100) > 85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High Memory usage on node {{ $labels.instance }}"
+            description: "Node memory usage has exceeded 85% for more than 5 minutes."
+
+        - alert: MongoDBPVCLowSpace
+          expr: (kubelet_volume_stats_available_bytes{namespace="database", persistentvolumeclaim="mongo-data-mongodb-0"} / kubelet_volume_stats_capacity_bytes{namespace="database", persistentvolumeclaim="mongo-data-mongodb-0"}) * 100 < 20
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "MongoDB PVC storage below 20% free"
+            description: "PersistentVolumeClaim mongo-data-mongodb-0 in namespace database has less than 20% free space."

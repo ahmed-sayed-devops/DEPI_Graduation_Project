@@ -1,0 +1,45 @@
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: firegrill-notifications
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  route:
+    receiver: 'firegrill-team'
+    groupBy: ['alertname', 'namespace', 'severity']
+    groupWait: 15s
+    groupInterval: 2m
+    repeatInterval: 1h
+    routes:
+      - receiver: 'null'
+        matchers:
+          - name: alertname
+            value: Watchdog
+      - receiver: 'null'
+        matchers:
+          - name: alertname
+            value: InfoInhibitor
+      - receiver: 'null'
+        matchers:
+          - name: severity
+            value: info
+  receivers:
+    - name: 'null'
+    - name: 'firegrill-team'
+      telegramConfigs:
+        - botToken:
+            name: alertmanager-notification-secrets
+            key: telegram_bot_token
+          chatID: 8899077998
+          parseMode: HTML
+          sendResolved: true
+          message: |-
+            <b>{{ if eq .Status "firing" }}🚨 FIRING{{ else }}✅ RESOLVED{{ end }} — {{ .CommonLabels.alertname | html }}</b>
+            <b>Severity:</b> {{ if .CommonLabels.severity }}{{ .CommonLabels.severity | html }}{{ else }}info{{ end }}
+            <b>Namespace:</b> {{ if .CommonLabels.namespace }}{{ .CommonLabels.namespace | html }}{{ else }}cluster{{ end }}
+            {{ range .Alerts }}
+            • <b>{{ .Annotations.summary | html }}</b>
+              {{ .Annotations.description | html }}
+            {{ end }}
