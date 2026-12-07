@@ -1,0 +1,64 @@
+name: DevSecOps Security Scan (Trivy)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'application/**'
+      - 'k8s/**'
+      - 'terraform/**'
+      - '.github/workflows/security-scan.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  trivy-iac-scan:
+    name: Trivy IaC & K8s Misconfiguration Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Scan Kubernetes & Terraform Manifests
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'config'
+          scan-ref: '.'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '0'
+
+  trivy-image-scan:
+    name: Trivy Docker Image Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Build Backend Image for Scanning
+        run: docker build -t firegrill-backend:scan -f application/backend/Dockerfile application/backend
+
+      - name: Trivy Scan — Backend Image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: 'firegrill-backend:scan'
+          format: 'table'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '0'
+
+      - name: Build Frontend Image for Scanning
+        run: docker build -t firegrill-frontend:scan -f application/frontend/Dockerfile application/frontend
+
+      - name: Trivy Scan — Frontend Image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: 'firegrill-frontend:scan'
+          format: 'table'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '0'

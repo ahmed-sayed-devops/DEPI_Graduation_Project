@@ -6,7 +6,7 @@ metadata:
 data:
   PORT: "3000"
   NODE_ENV: "production"
-  CORS_ORIGIN: "*"
+  CORS_ORIGIN: "http://depi-nexus-alb-161483555.us-east-1.elb.amazonaws.com"
   SEED_DATABASE: "true"
   TRUST_PROXY: "2"
   KEEP_ALIVE_TIMEOUT_MS: "65000"
