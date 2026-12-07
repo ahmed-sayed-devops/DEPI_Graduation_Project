@@ -46,9 +46,6 @@ spec:
         runAsUser: 999
         runAsGroup: 999
         fsGroup: 999
-        fsGroupChangePolicy: OnRootMismatch
-        seccompProfile:
-          type: RuntimeDefault
       containers:
         - name: mongodb
           image: mongo:7
@@ -59,11 +56,6 @@ spec:
           envFrom:
             - secretRef:
                 name: mongodb-secret
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
           resources:
             requests:
               cpu: 100m
