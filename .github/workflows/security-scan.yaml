@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Scan Kubernetes & Terraform Manifests
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           scan-type: 'config'
           scan-ref: '.'
@@ -41,7 +41,7 @@ jobs:
         run: docker build -t firegrill-backend:scan -f application/backend/Dockerfile application/backend
 
       - name: Trivy Scan — Backend Image
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: 'firegrill-backend:scan'
           format: 'table'
@@ -54,7 +54,7 @@ jobs:
         run: docker build -t firegrill-frontend:scan -f application/frontend/Dockerfile application/frontend
 
       - name: Trivy Scan — Frontend Image
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: 'firegrill-frontend:scan'
           format: 'table'
